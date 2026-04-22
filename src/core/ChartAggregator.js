@@ -1,5 +1,3 @@
-import { useTradingStore } from '../store';
-
 let candleStates = {
     crypto: { currentCandle: null, currentCandleStart: 0 },
     forex: { currentCandle: null, currentCandleStart: 0 },
