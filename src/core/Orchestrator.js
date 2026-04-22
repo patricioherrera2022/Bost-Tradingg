@@ -23,10 +23,10 @@ const seedInitialData = () => {
       
   // Retroceder 300 velas para que EMA 200 y otros indicadores operen de inmediato
   for(let i = 300; i >= 0; i--) {
-          const time = now - (i * 2);
-          const drift = (Math.random() - 0.5) * (basePrice * 0.001);
-          const high = basePrice + Math.abs(drift) * 1.5;
-          const low = basePrice - Math.abs(drift) * 1.5;
+          const time = now - (i * 60); // 60s para que las velas se vean profesionales
+          const drift = (Math.random() - 0.5) * (basePrice * 0.005);
+          const high = basePrice + Math.abs(drift) * 1.1;
+          const low = basePrice - Math.abs(drift) * 1.1;
           const close = basePrice + drift;
           
           // Simular velas cerradas directamente en el buffer
@@ -86,9 +86,9 @@ export const startOrchestrator = () => {
     const account = state.accounts[currentMode];
 
     // --- 1. ACTUALIZACIÓN DE PRECIOS (Multi-Asset Hub) ---
-    // Aumentamos drift significativamente en DEMO para generar acción inmediata
+    // Reducido a 0.5% por segundo para velas realistas con cuerpo sólido
     const randomDriftSim = (current) => {
-        const driftFactor = currentMode === 'DEMO' ? 0.025 : 0.008; // 3x más volátil en Demo
+        const driftFactor = currentMode === 'DEMO' ? 0.005 : 0.002; 
         return current + (current * (Math.random() * driftFactor - (driftFactor/2)));
     };
     const simUpdates = {};
@@ -194,9 +194,9 @@ export const startOrchestrator = () => {
           const ema200 = calculateEMA(closePrices, 200);
           const rsi = calculateRSI(closePrices, 14);
 
-          // Status dinámico
+          // Status dinámico corregido
           if (tick % 5 === 0) {
-              state.setBotStatus(bot.id, `Escaneando ${assetName}... (RSI: ${rsi ? rsi.toFixed(0) : '?'})`);
+              state.setBotStatus(bot.id, `Analizando ${assetName}... (RSI: ${rsi ? rsi.toFixed(0) : '?'})`);
           }
 
           // 4B. Ejecución Táctica (SENTINEL SMC)
@@ -213,109 +213,38 @@ export const startOrchestrator = () => {
           const obs = detectOrderBlocks(activeBuffer);
           const adaptRSI = calculateAdaptiveRSI(closePrices, state.volatility === 'HIGH' ? 1.5 : 1);
 
-          if (bot.id === 'neural_trend') {
-              // --- ESTRATEGIA 1: EMA + RSI + ATR (Adrián Sáenz) ---
+          if (bot.id === 'aggresive') {
+              // --- ESTRATEGIA 1: PULSE SCALPER (Alta Frecuencia) ---
+              // Busca anomalías en RSI y dirección rápida
+              if (rsi) {
+                  const mt = detectMicroTrend(closePrices);
+                  if ((rsi < 40 && mt === 'UP') || (rsi < 30)) signal = 'LONG';
+                  else if ((rsi > 60 && mt === 'DOWN') || (rsi > 70)) signal = 'SHORT';
+                  
+                  if (signal && tick % 5 === 0) {
+                      state.addIAReport({ time: new Date().toISOString(), msg: `PULSE: Oportunidad de scalping rápido en ${assetName}.` });
+                  }
+              }
+          } else if (bot.id === 'moderate') {
+              // --- ESTRATEGIA 2: TREND EXPERT (Seguimiento) ---
               const ema21 = calculateEMA(closePrices, 21);
               const ema55 = calculateEMA(closePrices, 55);
-              const atr = calculateATR(activeBuffer, 14);
-              
-              if (ema21 && ema55 && rsi) {
-                  // Filtros precisos del video: EMA 21 cruza 55 + RSI > 52
-                  if (ema21 > ema55 && rsi > 52 && currentPrice > ema21) {
-                      signal = 'LONG';
-                  } else if (ema21 < ema55 && rsi < 48 && currentPrice < ema21) {
-                      signal = 'SHORT';
-                  }
-                  
-                  if (signal && tick % 20 === 0) {
-                      state.addIAReport({ 
-                        time: new Date().toISOString(), 
-                        msg: `IA NEURAL: Señal detectada en ${assetName} via Cruce EMA 21/55 con RSI ${rsi.toFixed(1)}.` 
-                      });
-                  }
+              if (ema21 && ema55) {
+                  if (ema21 > ema55 && currentPrice > ema21) signal = 'LONG';
+                  else if (ema21 < ema55 && currentPrice < ema21) signal = 'SHORT';
               }
-          } else if (bot.id === 'vwap_pro') {
-              // --- ESTRATEGIA 2: VWAP + RSI + CROSS (Adrián Sáenz) ---
+          } else if (bot.id === 'conservative') {
+              // --- ESTRATEGIA 3: INSTITUTIONAL (VWAP + FVG) ---
               const vwap = calculateVWAP(activeBuffer);
-              if (vwap && rsi) {
-                  const cross = detectCrossover(closePrices, new Array(closePrices.length).fill(vwap));
-                  
-                  if (currentPrice > vwap && rsi > 50 && cross === 'CROSSOVER') {
-                      signal = 'LONG';
-                  } else if (currentPrice < vwap && rsi < 50 && cross === 'CROSSUNDER') {
-                      signal = 'SHORT';
-                  }
-
-                  if (signal && tick % 20 === 0) {
-                    state.addIAReport({ 
-                      time: new Date().toISOString(), 
-                      msg: `IA VWAP: Ruptura de precio promedio en ${assetName}. Ejecutando orden institucional.` 
-                    });
-                  }
-              }
-          } else if (bot.id === 'gpt_forex') {
-              // --- ESTRATEGIA 3: GPT ANALYST (Simulación de Alta Fidelidad) ---
-              if (normalizedKey === 'forex') {
-                  const mt = detectMicroTrend(closePrices);
-                  const vol = calculateVolatilityZScore(closePrices);
-                  
-                  // El analista GPT busca configuraciones de "Cuerpo de vela" y "Momentum"
-                  if (mt === 'UP' && rsi > 45 && rsi < 65) {
-                      signal = 'LONG';
-                      if (tick % 15 === 0) {
-                          state.addIAReport({ 
-                            time: new Date().toISOString(), 
-                            msg: `GPT-4 ANALYST: Detectada acumulación institucional en ${assetName}. Estructura alcista confirmada.` 
-                          });
-                      }
-                  } else if (mt === 'DOWN' && rsi > 35 && rsi < 55) {
-                      signal = 'SHORT';
-                      if (tick % 15 === 0) {
-                          state.addIAReport({ 
-                            time: new Date().toISOString(), 
-                            msg: `GPT-4 ANALYST: El momentum de ${assetName} sugiere una corrección inminente. Ejecutando venta táctica.` 
-                          });
-                      }
-                  }
-              }
-          } else if (bot.id === 'trend' || bot.id === 'forex' || bot.id === 'stocks') {
-              // Confirmación por Correlación y EMAs
-              if (activeBuffer.length >= 200) {
-                  let rawSignal = null;
-                  if (ema50 > ema200 && currentPrice > ema50) rawSignal = 'LONG';
-                  else if (ema50 < ema200 && currentPrice < ema50) rawSignal = 'SHORT';
-
-                  if (rawSignal) {
-                      const isBtcAligned = rawSignal === 'LONG' ? btcTrend !== 'DOWN' : btcTrend !== 'UP';
-                      if (isBtcAligned) signal = rawSignal;
-                      else {
-                          if (tick % 20 === 0) {
-                              state.addIAReport({ time: new Date().toISOString(), msg: `SENTINEL: Señal ${rawSignal} en ${assetName} BLOQUEADA (Divergencia con BTC).` });
-                          }
-                      }
-                  }
-              }
-          } else if (bot.id === 'scalping' && activeBuffer.length >= 30) {
-              const mt = detectMicroTrend(closePrices);
-              // Entrada por Liquidez (RSI Adaptativo + MicroTendencia)
-              if (adaptRSI?.isOversold && mt === 'UP') signal = 'LONG';
-              else if (adaptRSI?.isOverbought && mt === 'DOWN') signal = 'SHORT';
-              
-              if ((adaptRSI?.isOversold || adaptRSI?.isOverbought) && !signal && tick % 15 === 0) {
-                  state.addIAReport({ time: new Date().toISOString(), msg: `SENTINEL: Scalping en ${assetName} descartado por falta de tendencia confirmada.` });
-              }
-          } else if (bot.id === 'breakout' && fvg) {
-              // Entrada por Ruptura de Desequilibrio (FVG)
-              if (fvg.type === 'BULLISH' && state.macroState !== 'RISK OFF') signal = 'LONG';
-              else if (fvg.type === 'BEARISH' && state.macroState !== 'PROTECCIÓN') signal = 'SHORT';
-              
-              if (fvg && !signal && tick % 15 === 0) {
-                  state.addIAReport({ time: new Date().toISOString(), msg: `SENTINEL: FVG detectado en ${assetName} pero macro bloqueado (${state.macroState}).` });
+              const fvg = detectFVG(activeBuffer);
+              if (vwap && fvg) {
+                  if (currentPrice > vwap && fvg.type === 'BULLISH') signal = 'LONG';
+                  else if (currentPrice < vwap && fvg.type === 'BEARISH') signal = 'SHORT';
               }
           }
 
           if (signal) {
-              const execProbability = currentMode === 'DEMO' ? 0.95 : 0.5; // Casi 100% en Demo
+              const execProbability = currentMode === 'DEMO' ? 0.98 : 0.5; // Casi instantáneo en Demo
               if (Math.random() < (execProbability * aiParams.freqMult)) { 
                   const tradeId = Math.random().toString(36).substring(7);
                   const riskFinal = aiParams.riskMult;
@@ -330,10 +259,8 @@ export const startOrchestrator = () => {
                   });
 
                   // SOLO enviar marcador al gráfico si el asset coincide EXACTAMENTE con el hub visual
-                  // Evitamos que BTC/ETH (60k+) ensucien la escala de SOL (140)
-                  if ((normalizedKey === 'crypto' || normalizedKey === 'forex' || normalizedKey === 'stocks')) {
-                    const chartAsset = normalizedKey === 'forex' ? 'forex' : (normalizedKey === 'stocks' ? 'stocks' : 'crypto');
-                    dispatchMarker(chartAsset, bot.id, bot.color, signal, currentPrice.toFixed(2));
+                  if (activeAsset === normalizedKey) {
+                    dispatchMarker(normalizedKey, bot.id, bot.color, signal, currentPrice.toFixed(2));
                   }
               }
           }
@@ -344,10 +271,15 @@ export const startOrchestrator = () => {
     if (account.tradesAbiertos.length > 0) {
         account.tradesAbiertos.forEach(trade => {
             if (Math.random() > 0.92) { // Cierre probabilístico simulado
-                const winRateBase = 0.51; // Edge base del sistema
+                const winRateBase = 0.51; 
                 const isWin = Math.random() < winRateBase;
-                const pnl = isWin ? (trade.risk * 1.8) : -trade.risk; 
-                state.closeTrade(trade.id, { pnl, resultType: isWin ? 'TP' : 'SL' });
+                
+                // Escalar P&L para que sea visible (basado en el monto del bot)
+                const bot = state.bots[trade.botId];
+                const baseAmount = bot?.aiParams?.tradeAmount || 10;
+                const pnl = isWin ? (baseAmount * 0.15) : (baseAmount * -0.10); // 15% win / 10% loss simulado
+                
+                state.closeTrade(trade.id, { pnl: parseFloat(pnl.toFixed(2)), resultType: isWin ? 'TP' : 'SL' });
             }
         });
     }
@@ -360,7 +292,7 @@ export const startOrchestrator = () => {
         });
     }
 
-  }, 3500); 
+  }, 1000); // REESTRUCTURADO A 1 SEGUNDO PARA ACTIVIDAD TOTAL
 };
 
 let lastRealTradeTime = 0;

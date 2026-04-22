@@ -30,8 +30,8 @@ export default function LiveChart({ asset = 'crypto' }) {
                     fontFamily: "'Inter', sans-serif",
                 },
                 grid: {
-                    vertLines: { color: 'rgba(42, 46, 57, 0.2)' },
-                    horzLines: { color: 'rgba(42, 46, 57, 0.2)' },
+                    vertLines: { visible: false }, // Limpieza visual (estilo IQ)
+                    horzLines: { color: 'rgba(255, 255, 255, 0.03)' },
                 },
                 crosshair: {
                     mode: CrosshairMode.Normal,
@@ -49,10 +49,10 @@ export default function LiveChart({ asset = 'crypto' }) {
                     },
                 },
                 rightPriceScale: {
-                    borderColor: 'rgba(197, 203, 206, 0.1)',
+                    borderColor: 'rgba(255, 255, 255, 0.05)',
                     autoScale: true,
                     scaleMargins: {
-                        top: 0.1,
+                        top: 0.2, // Más espacio arriba
                         bottom: 0.2,
                     },
                 },
@@ -73,13 +73,13 @@ export default function LiveChart({ asset = 'crypto' }) {
                 },
             });
 
-            // Serie de Velas (Principal)
+            // Serie de Velas (Principal) - COLORES PREMIUM
             const series = chartInstance.addSeries(CandlestickSeries, {
-                upColor: '#26a69a',
-                downColor: '#ef5350',
+                upColor: '#00ff7f',
+                downColor: '#ff3e3e',
                 borderVisible: false,
-                wickUpColor: '#26a69a',
-                wickDownColor: '#ef5350',
+                wickUpColor: '#00ff7f',
+                wickDownColor: '#ff3e3e',
             });
 
             // Serie de EMA 200 (Indicador Pro)

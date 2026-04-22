@@ -50,33 +50,31 @@ export const useTradingStore = create((set, get) => ({
   wsStatus: { crypto: false, forex: false, stocks: false },
   prices: { crypto: 145, btc: 65000, eth: 3500, forex: 1.0850, stocks: 175.50 },
   
-  // Bots con Parámetros de IA Activa y HealthScore (Q-Elite Professional)
+  // Bots de Nueva Generación (Q-Elite v10 IQ style)
   bots: {
-    gpt_forex: { 
-        id: 'gpt_forex', name: 'GPT Analyst (Forex)', active: true, color: '#10a37f',
+    aggresive: { 
+        id: 'aggresive', name: 'PULSE SCALPER (ALTO)', active: true, color: '#ff3e3e',
         wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo', statusDetail: 'Consultando modelos...',
-        aiParams: { riskMult: 1.0, freqMult: 1.2, tpMult: 1.0, tradeAmount: 5 } 
+        healthScore: 10, status: 'activo', statusDetail: 'Buscando ráfagas...',
+        aiParams: { riskMult: 2.0, freqMult: 2.5, tpMult: 0.8, tradeAmount: 25 } 
     },
-    neural_trend: { 
-        id: 'neural_trend', name: 'Neural Trend (AS)', active: true, color: '#3b82f6',
+    moderate: { 
+        id: 'moderate', name: 'TREND EXPERT (MED)', active: true, color: '#3b82f6',
         wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo', statusDetail: 'Analizando EMAs...',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0, tradeAmount: 10 } 
+        healthScore: 10, status: 'activo', statusDetail: 'Siguiendo tendencia...',
+        aiParams: { riskMult: 1.0, freqMult: 1.2, tpMult: 1.5, tradeAmount: 50 } 
     },
-    vwap_pro: { 
-        id: 'vwap_pro', name: 'VWAP Pro Analyst (AS)', active: true, color: '#ec4899',
+    conservative: { 
+        id: 'conservative', name: 'INSTITUTIONAL (BAJO)', active: true, color: '#fcd34d',
         wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo', statusDetail: 'Cruzando VWAP...',
-        aiParams: { riskMult: 1.0, freqMult: 1.1, tpMult: 1.0, tradeAmount: 10 } 
-    },
-    scalping: { 
-        id: 'scalping', name: 'Bot de Scalping (Q)', active: false, color: '#8b5cf6',
-        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'apagado', statusDetail: 'En espera...',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0, tradeAmount: 2 } 
+        healthScore: 10, status: 'activo', statusDetail: 'Cazando ballenas...',
+        aiParams: { riskMult: 0.5, freqMult: 0.5, tpMult: 3.0, tradeAmount: 100 } 
     }
   },
+   // Asset Actual para el gráfico principal (IQ Style)
+  activeAsset: 'crypto', // 'crypto' | 'forex' | 'stocks'
+  tradeAmountInput: 10,
+  tradeTimeInput: '1M',
   
   historialIA: [],     
   failsafeTriggered: false,
