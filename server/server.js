@@ -27,8 +27,8 @@ try {
         wallet = Keypair.fromSecretKey(bs58.decode(process.env.TRADING_PRIVATE_KEY.trim()));
         console.log(`✅ Billetera Cargada: ${wallet.publicKey.toString()}`);
     }
-} catch (err) {
-    console.error("❌ Error cargando la clave privada. Asegúrate de que sea formato Base58 (Solflare export).");
+} catch (error) {
+    console.error("❌ Error cargando la clave privada. Asegúrate de que sea formato Base58 (Solflare export).", error);
 }
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';

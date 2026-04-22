@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createChart, CrosshairMode, CandlestickSeries, LineSeries } from 'lightweight-charts';
 import { subscribeToChart } from '../core/ChartAggregator';
 
@@ -7,7 +7,6 @@ export default function LiveChart({ asset = 'crypto' }) {
     const chartRef = useRef();
     const seriesRef = useRef();
     const emaRef = useRef();
-    const [error, setError] = useState(null);
 
     useEffect(() => {
         if (!chartContainerRef.current) return;
@@ -159,20 +158,8 @@ export default function LiveChart({ asset = 'crypto' }) {
             };
         } catch (err) {
             console.error("Critical LiveChart Init Error:", err);
-            setError(err.message);
         }
     }, [asset]);
-
-    if (error) {
-        return (
-            <div className="flex-center text-danger" style={{ height: '100%', background: 'rgba(255,0,0,0.05)', padding: '10px', textAlign: 'center' }}>
-                <div style={{ maxWidth: '100%', overflow: 'hidden' }}>
-                    <p style={{ fontWeight: 800, fontSize: '0.7rem' }}>ERROR {asset.toUpperCase()}</p>
-                    <button className="btn" onClick={() => window.location.reload()} style={{ marginTop: '5px', fontSize: '0.5rem' }}>RELOAD</button>
-                </div>
-            </div>
-        );
-    }
 
     return (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
@@ -192,4 +179,3 @@ export default function LiveChart({ asset = 'crypto' }) {
         </div>
     );
 }
-
