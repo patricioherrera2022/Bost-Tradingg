@@ -1,7 +1,6 @@
 import { useTradingStore } from '../store';
 import { subscribeToChart, pushTickToChart, dispatchMarker, pushHistoryToChart } from './ChartAggregator';
-import { calculateEMA, calculateRSI, calculateVWAP, detectConsolidation, detectMicroTrend, calculateVolatilityZScore, confirmVolumeStrength, detectFVG, detectOrderBlocks, calculateAdaptiveRSI, calculateATR, detectCrossover } from './IndicatorUtils';
-import { runDecisionEngine } from './DecisionEngine';
+import { calculateEMA, calculateRSI, calculateVWAP, detectMicroTrend, detectFVG, calculateVolatilityZScore, confirmVolumeStrength } from './IndicatorUtils';
 
 let buffers = {
     crypto: [],  // SOL
@@ -12,6 +11,215 @@ let buffers = {
 };
 
 let isOrchestratorStarted = false;
+const signalMemory = new Map();
+const botModels = new Map();
+
+const BASE_SIGNAL_WEIGHTS = {
+  trend: 1,
+  momentum: 1,
+  vwap: 1,
+  fvg: 1,
+  volume: 1,
+  macro: 1,
+  volatility: 1
+};
+
+const getSignalMemory = (botId, asset) => {
+  const key = `${botId}:${asset}`;
+  if (!signalMemory.has(key)) {
+    signalMemory.set(key, {
+      cooldownUntil: 0,
+      confidenceEMA: 0.55,
+      lastDirection: null,
+      lastTradeTime: 0
+    });
+  }
+  return signalMemory.get(key);
+};
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+const getRecentBotTrades = (account, botId, limit = 25) => {
+  const history = account?.historialTrades || [];
+  return history
+    .filter(trade => trade.botId === botId || trade.bot_id === botId)
+    .slice(0, limit);
+};
+
+const getAdaptiveBotModel = (bot, account, macroState, tick) => {
+  const current = botModels.get(bot.id);
+  if (current && tick - current.lastTick < 20) return current;
+
+  const recent = getRecentBotTrades(account, bot.id, 30);
+  if (recent.length < 6) {
+    const coldStartModel = {
+      weights: { ...BASE_SIGNAL_WEIGHTS },
+      thresholdAdjustment: 0,
+      riskAdjustment: 1,
+      profile: 'BASE',
+      lastTick: tick
+    };
+    botModels.set(bot.id, coldStartModel);
+    return coldStartModel;
+  }
+
+  const wins = recent.filter(t => (t.pnl || 0) > 0).length;
+  const winRate = wins / recent.length;
+  const avgPnl = recent.reduce((sum, t) => sum + (t.pnl || 0), 0) / recent.length;
+  const profitFactor = Math.abs(
+    recent.filter(t => (t.pnl || 0) > 0).reduce((s, t) => s + (t.pnl || 0), 0) /
+    (recent.filter(t => (t.pnl || 0) < 0).reduce((s, t) => s + Math.abs(t.pnl || 0), 0) || 1)
+  );
+
+  const isDefensive = macroState === 'PROTECCIÓN' || winRate < 0.45 || profitFactor < 0.95;
+  const isAggressive = macroState === 'RISK ON' && winRate > 0.58 && avgPnl > 0;
+
+  const weights = { ...BASE_SIGNAL_WEIGHTS };
+  if (isDefensive) {
+    weights.trend = 1.18;
+    weights.vwap = 1.1;
+    weights.momentum = 0.9;
+    weights.volatility = 0.82;
+  } else if (isAggressive) {
+    weights.trend = 1.02;
+    weights.momentum = 1.12;
+    weights.fvg = 1.1;
+    weights.volatility = 1.12;
+  } else {
+    weights.trend = 1.06;
+    weights.momentum = 1.02;
+    weights.vwap = 1.03;
+  }
+
+  const thresholdAdjustment = clamp((0.52 - winRate) * 0.22, -0.05, 0.08);
+  const riskAdjustment = clamp(0.9 + ((winRate - 0.5) * 0.7) + (avgPnl > 0 ? 0.08 : -0.06), 0.72, 1.22);
+
+  const model = {
+    weights,
+    thresholdAdjustment,
+    riskAdjustment,
+    profile: isDefensive ? 'DEFENSIVE' : isAggressive ? 'AGGRESSIVE' : 'BALANCED',
+    lastTick: tick
+  };
+
+  botModels.set(bot.id, model);
+  return model;
+};
+
+const computeDynamicThreshold = (botId, macroState, volatilityZ) => {
+  const baseByBot = {
+    aggresive: 0.58,
+    moderate: 0.64,
+    conservative: 0.70
+  };
+  const base = baseByBot[botId] || 0.65;
+  const macroPenalty = macroState === 'PROTECCIÓN' ? 0.06 : 0;
+  const volatilityPenalty = Math.abs(volatilityZ) > 1.4 ? 0.04 : 0;
+  return clamp(base + macroPenalty + volatilityPenalty, 0.55, 0.85);
+};
+
+const getDirectionalSignal = ({ bot, closePrices, activeBuffer, currentPrice, macroState, weights = BASE_SIGNAL_WEIGHTS }) => {
+  const ema21 = calculateEMA(closePrices, 21);
+  const ema55 = calculateEMA(closePrices, 55);
+  const ema200 = calculateEMA(closePrices, 200);
+  const rsi = calculateRSI(closePrices, 14);
+  const vwap = calculateVWAP(activeBuffer);
+  const microTrend = detectMicroTrend(closePrices);
+  const fvg = detectFVG(activeBuffer);
+  const volatilityZ = calculateVolatilityZScore(closePrices, 30);
+  const hasVolumeSupport = confirmVolumeStrength(activeBuffer, 10);
+
+  if (!ema21 || !ema55 || !ema200 || !rsi || !vwap) {
+    return { signal: null, confidence: 0, volatilityZ, reason: 'Insufficient indicator context', rsi };
+  }
+
+  let longScore = 0;
+  let shortScore = 0;
+  const reasons = [];
+
+  // Tendencia estructural
+  if (ema21 > ema55) longScore += (0.14 * weights.trend);
+  if (ema21 < ema55) shortScore += (0.14 * weights.trend);
+  if (currentPrice > ema200) longScore += (0.14 * weights.trend);
+  if (currentPrice < ema200) shortScore += (0.14 * weights.trend);
+
+  // Momentum y oscilador
+  if (rsi >= 47 && rsi <= 63) {
+    if (microTrend === 'UP') longScore += (0.12 * weights.momentum);
+    if (microTrend === 'DOWN') shortScore += (0.12 * weights.momentum);
+  }
+  if (rsi < 35) longScore += (0.09 * weights.momentum);
+  if (rsi > 65) shortScore += (0.09 * weights.momentum);
+
+  // Relación con VWAP
+  if (currentPrice > vwap) longScore += (0.11 * weights.vwap);
+  if (currentPrice < vwap) shortScore += (0.11 * weights.vwap);
+
+  // Smart money filter
+  if (fvg?.type === 'BULLISH') {
+    longScore += (0.08 * weights.fvg);
+    reasons.push('FVG bullish detectado');
+  }
+  if (fvg?.type === 'BEARISH') {
+    shortScore += (0.08 * weights.fvg);
+    reasons.push('FVG bearish detectado');
+  }
+
+  // Volumen para reducir falsos positivos
+  if (hasVolumeSupport) {
+    longScore += (0.06 * weights.volume);
+    shortScore += (0.06 * weights.volume);
+  }
+
+  // Sesgo macro
+  if (macroState === 'RISK ON') {
+    longScore += (0.05 * weights.macro);
+    shortScore -= (0.03 * weights.macro);
+  } else if (macroState === 'RISK OFF') {
+    shortScore += (0.05 * weights.macro);
+    longScore -= (0.03 * weights.macro);
+  }
+
+  // Personalidad por bot
+  if (bot.id === 'aggresive') {
+    if (Math.abs(volatilityZ) > 1) {
+      longScore += (0.05 * weights.volatility);
+      shortScore += (0.05 * weights.volatility);
+      reasons.push('Modo agresivo favorece volatilidad');
+    }
+  } else if (bot.id === 'moderate') {
+    if (Math.abs(ema21 - ema55) / ema55 > 0.0015) {
+      longScore += ema21 > ema55 ? 0.05 : 0;
+      shortScore += ema21 < ema55 ? 0.05 : 0;
+    }
+  } else if (bot.id === 'conservative') {
+    longScore *= 0.9;
+    shortScore *= 0.9;
+    if (Math.abs(volatilityZ) > 1.3) {
+      longScore -= 0.08;
+      shortScore -= 0.08;
+      reasons.push('Conservador evita volatilidad extrema');
+    }
+  }
+
+  longScore = clamp(longScore, 0, 1);
+  shortScore = clamp(shortScore, 0, 1);
+
+  const signal = longScore >= shortScore ? 'LONG' : 'SHORT';
+  const confidence = Math.max(longScore, shortScore);
+
+  if (reasons.length === 0) {
+    reasons.push(`EMA21/55=${ema21 > ema55 ? 'ALCISTA' : 'BAJISTA'}`);
+  }
+
+  return {
+    signal,
+    confidence,
+    volatilityZ,
+    rsi,
+    reason: reasons.join(' | ')
+  };
+};
 
 const seedInitialData = () => {
   const markets = ['crypto', 'btc', 'eth', 'forex', 'stocks'];
@@ -81,9 +289,9 @@ export const startOrchestrator = () => {
     if (state.failsafeTriggered) return;
 
     const tick = state.marketTick + 1;
-    const wsStatus = state.wsStatus;
     const currentMode = state.currentMode;
     const account = state.accounts[currentMode];
+    const activeAsset = state.activeAsset;
 
     // --- 1. ACTUALIZACIÓN DE PRECIOS (Multi-Asset Hub) ---
     // Reducido a 0.5% por segundo para velas realistas con cuerpo sólido
@@ -166,6 +374,7 @@ export const startOrchestrator = () => {
     const botsActivos = Object.values(state.bots).filter(b => b.active && b.status === 'activo');
 
     botsActivos.forEach(bot => {
+      const botModel = getAdaptiveBotModel(bot, account, state.macroState, tick);
       const assetClasses = {
           'trend': ['SOL/USDC', 'BTC/USDT', 'ETH/USDT'],
           'scalping': ['SOL/USDC', 'BTC/USDT'],
@@ -180,89 +389,96 @@ export const startOrchestrator = () => {
           const assetKey = assetName.includes('/') ? (assetName.split('/')[0].toLowerCase()) : 'crypto';
           const normalizedKey = assetKey === 'sol' ? 'crypto' : (['btc', 'eth'].includes(assetKey) ? assetKey : (assetKey === 'eur' ? 'forex' : 'stocks'));
           
-          const buffer = buffers[normalizedKey === 'btc' || normalizedKey === 'eth' ? 'crypto' : normalizedKey];
-          // Nota: Para simplificar, btc/eth comparten el buffer de crypto en este prototipo, 
-          // pero en PRO cada uno tendría su buffer. Usaremos buffers[normalizedKey] si existe.
           const activeBuffer = buffers[normalizedKey] || buffers.crypto;
           const closePrices = activeBuffer.map(c => c.close);
           const currentPrice = state.prices[normalizedKey];
 
           if (!currentPrice || activeBuffer.length < 20) return;
 
-          // 4A. Actualización de Status
-          const ema50 = calculateEMA(closePrices, 50);
-          const ema200 = calculateEMA(closePrices, 200);
-          const rsi = calculateRSI(closePrices, 14);
-
-          // Status dinámico corregido
-          if (tick % 5 === 0) {
-              state.setBotStatus(bot.id, `Analizando ${assetName}... (RSI: ${rsi ? rsi.toFixed(0) : '?'})`);
-          }
-
-          // 4B. Ejecución Táctica (SENTINEL SMC)
-          let signal = null;
+          // 4A. Evaluación Inteligente de Señal
+          const { signal, confidence, volatilityZ, reason, rsi } = getDirectionalSignal({
+            bot,
+            closePrices,
+            activeBuffer,
+            currentPrice,
+            macroState: state.macroState,
+            weights: botModel.weights
+          });
           const { aiParams } = bot;
+          const memory = getSignalMemory(bot.id, normalizedKey);
+          const dynamicThreshold = clamp(
+            computeDynamicThreshold(bot.id, state.macroState, volatilityZ) + botModel.thresholdAdjustment,
+            0.52,
+            0.9
+          );
+          const now = Date.now();
 
-          // Filtro de Correlación (Sentinel)
-          const btcBuffer = buffers.btc;
-          const btcPrices = btcBuffer.length > 10 ? btcBuffer.map(c => c.close) : null;
-          const btcTrend = btcPrices ? detectMicroTrend(btcPrices) : 'NEUTRAL';
-
-          // Detección SMC
-          const fvg = detectFVG(activeBuffer);
-          const obs = detectOrderBlocks(activeBuffer);
-          const adaptRSI = calculateAdaptiveRSI(closePrices, state.volatility === 'HIGH' ? 1.5 : 1);
-
-          if (bot.id === 'aggresive') {
-              // --- ESTRATEGIA 1: PULSE SCALPER (Alta Frecuencia) ---
-              // Busca anomalías en RSI y dirección rápida
-              if (rsi) {
-                  const mt = detectMicroTrend(closePrices);
-                  if ((rsi < 40 && mt === 'UP') || (rsi < 30)) signal = 'LONG';
-                  else if ((rsi > 60 && mt === 'DOWN') || (rsi > 70)) signal = 'SHORT';
-                  
-                  if (signal && tick % 5 === 0) {
-                      state.addIAReport({ time: new Date().toISOString(), msg: `PULSE: Oportunidad de scalping rápido en ${assetName}.` });
-                  }
-              }
-          } else if (bot.id === 'moderate') {
-              // --- ESTRATEGIA 2: TREND EXPERT (Seguimiento) ---
-              const ema21 = calculateEMA(closePrices, 21);
-              const ema55 = calculateEMA(closePrices, 55);
-              if (ema21 && ema55) {
-                  if (ema21 > ema55 && currentPrice > ema21) signal = 'LONG';
-                  else if (ema21 < ema55 && currentPrice < ema21) signal = 'SHORT';
-              }
-          } else if (bot.id === 'conservative') {
-              // --- ESTRATEGIA 3: INSTITUTIONAL (VWAP + FVG) ---
-              const vwap = calculateVWAP(activeBuffer);
-              const fvg = detectFVG(activeBuffer);
-              if (vwap && fvg) {
-                  if (currentPrice > vwap && fvg.type === 'BULLISH') signal = 'LONG';
-                  else if (currentPrice < vwap && fvg.type === 'BEARISH') signal = 'SHORT';
-              }
+          // Status dinámico
+          if (tick % 5 === 0) {
+              state.setBotStatus(
+                bot.id,
+                `${assetName}: RSI ${rsi ? rsi.toFixed(0) : '?'} | Conf ${(confidence * 100).toFixed(0)}% | Th ${(dynamicThreshold * 100).toFixed(0)}% | ${botModel.profile}`
+              );
           }
 
-          if (signal) {
-              const execProbability = currentMode === 'DEMO' ? 0.98 : 0.5; // Casi instantáneo en Demo
-              if (Math.random() < (execProbability * aiParams.freqMult)) { 
-                  const tradeId = Math.random().toString(36).substring(7);
-                  const riskFinal = aiParams.riskMult;
+          if (!signal || now < memory.cooldownUntil) return;
+          if (confidence < dynamicThreshold) return;
 
-                  if (account.activeRisk + riskFinal > 10) return;
+          const antiFlipPenalty = memory.lastDirection && memory.lastDirection !== signal ? 0.04 : 0;
+          const finalConfidence = clamp(confidence - antiFlipPenalty, 0, 1);
+          if (finalConfidence < dynamicThreshold) return;
 
-                  state.addTrade({
-                      id: tradeId, botId: bot.id, botName: bot.name,
-                      asset: assetName, type: signal, entryPrice: currentPrice.toFixed(normalizedKey === 'forex' ? 4 : 2),
-                      sl: "Dinámico (AI)", tp: "Ajustado",
-                      risk: riskFinal, openTime: new Date().toISOString()
-                  });
+          const executionWeight = clamp((finalConfidence - dynamicThreshold) * 2 + 0.45, 0.2, 0.98);
+          const executionRoll = Math.random();
+          if (executionRoll > executionWeight * aiParams.freqMult) return;
 
-                  // SOLO enviar marcador al gráfico si el asset coincide EXACTAMENTE con el hub visual
-                  if (activeAsset === normalizedKey) {
-                    dispatchMarker(normalizedKey, bot.id, bot.color, signal, currentPrice.toFixed(2));
-                  }
-              }
+          // Gestión avanzada de riesgo por confianza + performance bot
+          const totalTrades = bot.wins + bot.losses;
+          const winRate = totalTrades > 0 ? bot.wins / totalTrades : 0.5;
+          const confidenceRiskBoost = 0.5 + finalConfidence;
+          const performanceRiskBoost = 0.8 + (winRate - 0.5);
+          const modeCap = currentMode === 'REAL' ? 1.15 : 1.45;
+          const riskFinal = clamp(aiParams.riskMult * confidenceRiskBoost * performanceRiskBoost * botModel.riskAdjustment, 0.35, modeCap);
+
+          if (account.activeRisk + riskFinal > 5) return;
+
+          const adaptiveAmount = Math.max(
+            5,
+            Math.round((aiParams.tradeAmount || 10) * (0.75 + finalConfidence) * (currentMode === 'REAL' ? 0.8 : 1))
+          );
+
+          const tradeId = Math.random().toString(36).substring(7);
+          state.addTrade({
+              id: tradeId,
+              botId: bot.id,
+              botName: bot.name,
+              asset: assetName,
+              type: signal,
+              entryPrice: currentPrice.toFixed(normalizedKey === 'forex' ? 4 : 2),
+              sl: `${(0.5 + (1 - finalConfidence)).toFixed(2)}%`,
+              tp: `${(0.8 + finalConfidence).toFixed(2)}%`,
+              risk: parseFloat(riskFinal.toFixed(2)),
+              tradeAmount: adaptiveAmount,
+              signalConfidence: parseFloat((finalConfidence * 100).toFixed(1)),
+              signalReason: `${reason} | Model:${botModel.profile}`,
+              openTime: new Date().toISOString()
+          });
+
+          memory.lastDirection = signal;
+          memory.lastTradeTime = now;
+          memory.confidenceEMA = (memory.confidenceEMA * 0.7) + (finalConfidence * 0.3);
+          memory.cooldownUntil = now + (bot.id === 'aggresive' ? 8000 : bot.id === 'moderate' ? 12000 : 18000);
+
+          if (tick % 5 === 0 || finalConfidence > 0.8) {
+            state.addIAReport({
+              time: new Date().toISOString(),
+              msg: `${bot.name}: ${signal} en ${assetName} | Conf ${(finalConfidence * 100).toFixed(0)}% | ${reason} | Perfil ${botModel.profile}`
+            });
+          }
+
+          // SOLO enviar marcador al gráfico si el asset coincide EXACTAMENTE con el hub visual
+          if (activeAsset === normalizedKey) {
+            dispatchMarker(normalizedKey, bot.id, bot.color, signal, currentPrice.toFixed(2));
           }
       });
     });
@@ -270,17 +486,37 @@ export const startOrchestrator = () => {
     // --- 5. GESTIÓN DE POSICIONES ACTIVAS ---
     if (account.tradesAbiertos.length > 0) {
         account.tradesAbiertos.forEach(trade => {
-            if (Math.random() > 0.92) { // Cierre probabilístico simulado
-                const winRateBase = 0.51; 
-                const isWin = Math.random() < winRateBase;
-                
-                // Escalar P&L para que sea visible (basado en el monto del bot)
-                const bot = state.bots[trade.botId];
-                const baseAmount = bot?.aiParams?.tradeAmount || 10;
-                const pnl = isWin ? (baseAmount * 0.15) : (baseAmount * -0.10); // 15% win / 10% loss simulado
-                
-                state.closeTrade(trade.id, { pnl: parseFloat(pnl.toFixed(2)), resultType: isWin ? 'TP' : 'SL' });
-            }
+            const assetKey = trade.asset.includes('/') ? trade.asset.split('/')[0].toLowerCase() : 'sol';
+            const normalizedKey = assetKey === 'sol' ? 'crypto' : (assetKey === 'eur' ? 'forex' : (assetKey === 'aapl' ? 'stocks' : assetKey));
+            const livePrice = state.prices[normalizedKey] || parseFloat(trade.entryPrice);
+            const entry = parseFloat(trade.entryPrice);
+            if (!entry || !livePrice) return;
+
+            const rawMovePct = trade.type === 'LONG'
+              ? ((livePrice - entry) / entry)
+              : ((entry - livePrice) / entry);
+
+            const openMs = Date.now() - new Date(trade.openTime).getTime();
+            const closePrices = (buffers[normalizedKey] || buffers.crypto).map(c => c.close);
+            const momentum = detectMicroTrend(closePrices);
+            const confidence = (trade.signalConfidence || 60) / 100;
+            const tpTarget = 0.004 + (confidence * 0.004); // 0.4% - 0.8%
+            const slTarget = -0.0035 - ((1 - confidence) * 0.003); // -0.35% - -0.65%
+
+            const timedOut = openMs > (trade.botId === 'conservative' ? 180000 : 120000);
+            const momentumAgainst = (trade.type === 'LONG' && momentum === 'DOWN') || (trade.type === 'SHORT' && momentum === 'UP');
+
+            let resultType = null;
+            if (rawMovePct >= tpTarget) resultType = 'TP';
+            else if (rawMovePct <= slTarget) resultType = 'SL';
+            else if (timedOut && (momentumAgainst || Math.abs(rawMovePct) < 0.0008)) resultType = rawMovePct >= 0 ? 'TIMEOUT_PROFIT' : 'TIMEOUT_CUT';
+
+            if (!resultType) return;
+
+            const bot = state.bots[trade.botId];
+            const baseAmount = trade.tradeAmount || bot?.aiParams?.tradeAmount || 10;
+            const pnl = baseAmount * rawMovePct * (currentMode === 'REAL' ? 8 : 10);
+            state.closeTrade(trade.id, { pnl: parseFloat(pnl.toFixed(2)), resultType });
         });
     }
 
@@ -294,6 +530,3 @@ export const startOrchestrator = () => {
 
   }, 1000); // REESTRUCTURADO A 1 SEGUNDO PARA ACTIVIDAD TOTAL
 };
-
-let lastRealTradeTime = 0;
-const REAL_TRADE_COOLDOWN = 15000; // 15 segundos entre trades reales

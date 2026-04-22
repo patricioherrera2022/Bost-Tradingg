@@ -104,7 +104,6 @@ export const confirmVolumeStrength = (candles, period = 10) => {
 export const detectFVG = (candles) => {
     if (candles.length < 3) return null;
     const c1 = candles[candles.length - 3];
-    const c2 = candles[candles.length - 2];
     const c3 = candles[candles.length - 1];
 
     // FVG Alcista: El Low de c3 es mayor que el High de c1

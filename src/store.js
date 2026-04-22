@@ -146,13 +146,6 @@ export const useTradingStore = create((set, get) => ({
     set({ isAuthorized: false, sessionToken: null });
   },
 
-  updateBotParams: (botId, params) => set((state) => ({
-      bots: {
-          ...state.bots,
-          [botId]: { ...state.bots[botId], aiParams: { ...state.bots[botId].aiParams, ...params } }
-      }
-  })),
-
   setMarketData: (data) => set({ ...data }),
   updatePrices: (newPrices) => set((state) => ({ prices: { ...state.prices, ...newPrices } })),
   
