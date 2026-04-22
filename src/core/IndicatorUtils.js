@@ -97,3 +97,117 @@ export const confirmVolumeStrength = (candles, period = 10) => {
     const avgVolume = candles.slice(-period).reduce((a, b) => a + (b.volume || 1), 0) / period;
     return currentVolume > avgVolume * 1.2; // 20% más volumen que el promedio
 };
+
+/**
+ * 4. Detecta Fair Value Gaps (FVG) - Desequilibrios institucionales
+ */
+export const detectFVG = (candles) => {
+    if (candles.length < 3) return null;
+    const c1 = candles[candles.length - 3];
+    const c2 = candles[candles.length - 2];
+    const c3 = candles[candles.length - 1];
+
+    // FVG Alcista: El Low de c3 es mayor que el High de c1
+    if (c3.low > c1.high) {
+        return { type: 'BULLISH', top: c3.low, bottom: c1.high, size: c3.low - c1.high };
+    }
+    // FVG Bajista: El High de c3 es menor que el Low de c1
+    if (c3.high < c1.low) {
+        return { type: 'BEARISH', top: c1.low, bottom: c3.high, size: c1.low - c3.high };
+    }
+    return null;
+};
+
+/**
+ * 5. Detecta Order Blocks (OB) - Zonas de alta liquidez
+ */
+export const detectOrderBlocks = (candles, period = 20) => {
+    if (candles.length < period) return [];
+    const obs = [];
+    // Simplificación: Última vela contraria antes de un movimiento fuerte
+    for (let i = candles.length - period; i < candles.length - 5; i++) {
+        const c1 = candles[i];
+        const next3 = candles.slice(i + 1, i + 4);
+        const move = next3[2].close - c1.close;
+        const movePercent = Math.abs(move) / c1.close;
+
+        if (movePercent > 0.005) { // Movimiento fuerte
+            obs.push({
+                type: move > 0 ? 'BULLISH_OB' : 'BEARISH_OB',
+                price: c1.close,
+                high: c1.high,
+                low: c1.low,
+                time: c1.time
+            });
+        }
+    }
+    return obs.slice(-2); // Solo retornamos los 2 más recientes
+};
+
+/**
+ * 6. RSI Adaptativo (Volatility Adjusted)
+ */
+export const calculateAdaptiveRSI = (prices, volatilityScore) => {
+    const baseRSI = calculateRSI(prices, 14);
+    if (!baseRSI) return null;
+    
+    // Si la volatilidad es alta, expandimos los límites para evitar falsos positivos
+    const thresholdHigh = 70 + (volatilityScore * 5);
+    const thresholdLow = 30 - (volatilityScore * 5);
+    
+    return {
+        value: baseRSI,
+        isOverbought: baseRSI > thresholdHigh,
+        isOversold: baseRSI < thresholdLow,
+        thresholdHigh,
+        thresholdLow
+    };
+};
+
+/**
+ * 7. Promedio de Rango Verdadero (ATR)
+ * Mide la volatilidad para el Trailing Stop.
+ */
+export const calculateATR = (candles, period = 14) => {
+    if (candles.length < period + 1) return null;
+    
+    // 1. Calcular True Ranges
+    const trs = [];
+    for (let i = 1; i < candles.length; i++) {
+        const h = candles[i].high;
+        const l = candles[i].low;
+        const pc = candles[i - 1].close;
+        const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+        trs.push(tr);
+    }
+    
+    // 2. Simple Moving Average del TR para el periodo inicial
+    if (trs.length < period) return null;
+    let atr = trs.slice(0, period).reduce((a, b) => a + b, 0) / period;
+    
+    // 3. Wilder's Smoothing (Versión TradingView)
+    for (let i = period; i < trs.length; i++) {
+        atr = (atr * (period - 1) + trs[i]) / period;
+    }
+    
+    return atr;
+};
+
+/**
+ * 8. Detector de Cruces (Crossover / Crossunder)
+ */
+export const detectCrossover = (seriesA, seriesB) => {
+    if (seriesA.length < 2 || seriesB.length < 2) return null;
+    
+    const currA = seriesA[seriesA.length - 1];
+    const prevA = seriesA[seriesA.length - 2];
+    const currB = seriesB[seriesB.length - 1];
+    const prevB = seriesB[seriesB.length - 2];
+    
+    // Crossover: A cruza por encima de B
+    if (prevA <= prevB && currA > currB) return 'CROSSOVER';
+    // Crossunder: A cruza por debajo de B
+    if (prevA >= prevB && currA < currB) return 'CROSSUNDER';
+    
+    return 'NONE';
+};

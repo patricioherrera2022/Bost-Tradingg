@@ -30,7 +30,7 @@ export const initMarketFeeds = () => {
       if (message.p) {
         const price = parseFloat(message.p);
         useTradingStore.getState().updatePrices({ crypto: price });
-        pushTickToChart(price);
+        pushTickToChart(price, 'crypto');
       }
     };
 

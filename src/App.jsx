@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useTradingStore } from './store';
 import { startOrchestrator } from './core/Orchestrator';
 import { initMarketFeeds, connectFinnhub } from './core/MarketFeeds';
-import './core/DecisionEngine'; // Iniciar motor de IA
 import LiveChart from './components/LiveChart';
+import './core/DecisionEngine'; // Iniciar motor de IA
 import { Activity, DollarSign, TrendingUp, TrendingDown, AlertTriangle, Cpu, ShieldAlert, BarChart2, Settings, Wifi, Plus, Minus, Wallet, ExternalLink, Zap, Lock } from 'lucide-react';
 
 function App() {
@@ -14,15 +14,30 @@ function App() {
     macroState, volatility, prices, bots, 
     failsafeTriggered, failsafeMessage, toggleBot, historialIA,
     wsStatus, apiKeys, setApiKey, depositFunds, withdrawFunds,
-    fetchInitialData, isSyncing,
-    isAuthorized, unlock, executeWithdrawal, bridgeStatus, syncRealSolana
+    fetchInitialData, isSyncing, sentimentScore, btcCorrelation,
+    isAuthorized, unlock, logout, executeWithdrawal, bridgeStatus, syncRealSolana
   } = store;
 
   useEffect(() => {
-    fetchInitialData();
-    initMarketFeeds();
-    startOrchestrator();
-    if (isAuthorized) syncRealSolana();
+    const initApp = async () => {
+      try {
+        await fetchInitialData();
+        initMarketFeeds();
+        startOrchestrator();
+        if (isAuthorized && typeof syncRealSolana === 'function') {
+          syncRealSolana();
+        }
+      } catch (err) {
+        console.warn("⚠️ Fallo en arranque táctico:", err);
+      }
+    };
+    initApp();
+
+    // FAILSAFE: Forzar fin de carga después de 2 segundos para evitar pantalla de carga infinita
+    const timer = setTimeout(() => {
+      if (store.isSyncing) store.setState({ isSyncing: false });
+    }, 2000);
+    return () => clearTimeout(timer);
   }, [isAuthorized]);
 
   const [showFundsModal, setShowFundsModal] = useState(false);
@@ -52,7 +67,7 @@ function App() {
     return (
         <div className="flex-col gap-6" style={{ position: 'fixed', inset: 0, background: '#0a0a0f', zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <div className="glass-panel text-center p-8" style={{ width: '350px', border: '1px solid var(--accent-main)' }}>
-                <Lock scale={2} className="text-accent mb-4" />
+                <Lock size={48} className="text-accent mb-4" />
                 <h2 className="mb-4">ACCESO RESTRINGIDO</h2>
                 <form onSubmit={handleLogin} className="flex-col gap-4">
                     <input 
@@ -72,13 +87,13 @@ function App() {
     );
   }
 
-  const account = accounts[currentMode];
-  const balanceTotal = account.balanceTotal ?? 0;
-  const drawdownActual = account.drawdownActual ?? 0;
-  const activeRisk = account.activeRisk ?? 0;
-  const totalExposure = account.totalExposure ?? 0;
-  const tradesAbiertos = account.tradesAbiertos ?? [];
-  const historialTrades = account.historialTrades ?? [];
+  const account = accounts?.[currentMode] || accounts?.DEMO || {};
+  const balanceTotal = account?.balanceTotal || 0;
+  const drawdownActual = account?.drawdownActual || 0;
+  const activeRisk = account?.activeRisk || 0;
+  const totalExposure = account?.totalExposure || 0;
+  const tradesAbiertos = account?.tradesAbiertos || [];
+  const historialTrades = account?.historialTrades || [];
 
   const bridgeLEDColor = bridgeStatus === 'ONLINE' ? 'var(--success)' : (bridgeStatus === 'SYNCING' ? 'var(--warning)' : 'var(--danger)');
   const bridgeLabel = bridgeStatus === 'ONLINE' ? 'CONECTADO' : (bridgeStatus === 'SYNCING' ? 'SINCRONIZANDO...' : 'DESCONECTADO');
@@ -86,124 +101,78 @@ function App() {
   return (
     <>
       {isSyncing && (
-        <div className="flex-col gap-4" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)', zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Activity className="text-accent animate-spin" size={48} />
-            <span className="text-accent" style={{ fontWeight: 800 }}>SINCRONIZANDO ARQUITECTURA...</span>
+        <div className="flex-col gap-4" style={{ position: 'fixed', inset: 0, background: 'rgba(5, 5, 10, 0.95)', zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Activity className="text-accent animate-pulse" size={40} />
+            <span style={{ fontWeight: 600, fontSize: '0.8rem', letterSpacing: '1px' }}>SINCRONIZANDO SISTEMA...</span>
         </div>
       )}
 
       {drawdownActual > 3 && !failsafeTriggered && <div className="defensive-overlay"></div>}
       {failsafeTriggered && <div className="critical-overlay"></div>}
 
-      <div className="glow-overlay"></div>
       <div className="app-container">
-        
         {failsafeTriggered && (
-          <div className="failsafe-banner" style={{ background: 'var(--accent-danger-red)' }}>
-            <ShieldAlert size={24} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '8px' }} />
-            SISTEMA TOTALMENTE DETENIDO: {failsafeMessage}
-          </div>
-        )}
-
-        {drawdownActual > 3 && !failsafeTriggered && (
-          <div className="failsafe-banner" style={{ background: 'var(--accent-protect)', color: 'black' }}>
-            <Lock size={20} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '8px' }} />
-            MODO DEFENSIVO ACTIVO: Riesgo bloqueado por Drawdown {drawdownActual.toFixed(2)}%
+          <div className="failsafe-banner" style={{ background: 'var(--accent-danger)', color: 'white', padding: '0.75rem', borderRadius: '4px', textAlign: 'center', fontWeight: 600, fontSize: '0.8rem', marginBottom: '1rem' }}>
+            <ShieldAlert size={18} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '8px' }} />
+            SISTEMA SUSPENDIDO: {failsafeMessage}
           </div>
         )}
 
         <header className="header-grid">
-          <div className="glass-panel flex-col gap-2">
+          <div className="glass-panel flex-col gap-3">
             <div className="flex-between">
-              <span className="metric-mini-label">Status Global</span>
-              <div className="mode-selector">
-                <button className={`mode-btn demo ${currentMode === 'DEMO' ? 'active' : ''}`} onClick={() => setMode('DEMO')}>DEMO</button>
-                <button className={`mode-btn real ${currentMode === 'REAL' ? 'active' : ''}`} onClick={() => setMode('REAL')}>REAL</button>
-              </div>
+                <div className="flex-col">
+                    <h1 className="main-logo" style={{ fontSize: '1.2rem' }}>Q-ELITE TERMINAL</h1>
+                    <span className="text-muted" style={{ fontSize: '0.6rem', fontWeight: 600 }}>PROFESSIONAL TRADING HUD v8.5</span>
+                </div>
+                <div className="mode-selector">
+                    <button className={`mode-btn ${currentMode === 'DEMO' ? 'active demo' : ''}`} onClick={() => setMode('DEMO')}>SIMULADO</button>
+                    <button className={`mode-btn ${currentMode === 'REAL' ? 'active real' : ''}`} onClick={() => setMode('REAL')}>REAL</button>
+                </div>
             </div>
             
-            <div className="flex-between mt-2">
-              <span className="text-muted" style={{ fontSize: '0.7rem' }}>CONECTIVIDAD:</span>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                 <span className={`badge ${wsStatus.crypto ? 'badge-active' : 'badge-inactive'}`}>BINANCE</span>
-                 <span className="badge" style={{ background: 'rgba(255,255,255,0.03)', border: `1px solid ${bridgeLEDColor}`, color: bridgeLEDColor }}>
-                    {bridgeLabel}
-                 </span>
-              </div>
-            </div>
-
-            <div className="flex-col gap-1 mt-2">
-              <div className="flex-between">
-                <span className="metric-mini-label">Macro Status</span>
-                <span className={`macro-badge ${(macroState || 'NEUTRAL') === 'PROTECCIÓN' ? 'macro-protect' : ((macroState || 'NEUTRAL') === 'RISK ON' ? 'macro-on' : 'macro-off')}`}>
-                  {macroState || 'NEUTRAL'}
-                </span>
-              </div>
+            <div className="flex-between" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '10px' }}>
+                <div className="flex-center gap-4">
+                    <div className="flex-center gap-2">
+                        <div className={`status-dot ${wsStatus.crypto ? 'pulse-green' : 'pulse-red'}`}></div>
+                        <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>FEEDS</span>
+                    </div>
+                    <div className="flex-center gap-2">
+                        <div className={`status-dot ${bridgeStatus === 'ONLINE' ? 'pulse-green' : 'pulse-red'}`}></div>
+                        <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>BRIDGE</span>
+                    </div>
+                </div>
+                <button 
+                    onClick={logout}
+                    className="btn-ghost"
+                    style={{ fontSize: '0.6rem' }}
+                >
+                    LOGOUT
+                </button>
             </div>
           </div>
 
           <div className="glass-panel flex-col gap-2">
             <div className="flex-between">
-              <span className="metric-mini-label">Capital & Exposición</span>
-              <div className="cashier-panel">
-                {currentMode === 'DEMO' ? (
-                  <>
-                    <button className="cash-btn" onClick={() => depositFunds(1000)}><Plus size={16} /></button>
-                    <button className="cash-btn" onClick={() => withdrawFunds(500)}><Minus size={16} /></button>
-                  </>
-                ) : (
-                  <button className="btn btn-toggle on" style={{ fontSize: '0.6rem', padding: '4px 8px' }} onClick={() => setShowFundsModal(true)}>
-                    GESTIONAR FONDOS
-                  </button>
-                )}
-              </div>
+              <span className="text-muted font-bold" style={{ fontSize: '0.65rem', letterSpacing: '1px' }}>CAPITAL DISPONIBLE</span>
+              {currentMode === 'DEMO' ? (
+                <div className="flex-center gap-2">
+                  <button className="btn-ghost" onClick={() => depositFunds(1000)} style={{ border: 'none' }}>+ FONDO</button>
+                </div>
+              ) : (
+                <button className="btn-ghost" onClick={() => setShowFundsModal(true)}>GESTIONAR</button>
+              )}
             </div>
             <div className="flex-between" style={{ alignItems: 'flex-end' }}>
-                <div className="flex-col">
-                    <div className="metric-value" style={{ fontSize: '1.8rem' }}>
-                        ${balanceTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </div>
-                    {currentMode === 'REAL' && (
-                        <div className="flex-col" style={{ gap: '2px' }}>
-                            <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 700 }}>
-                                {(account.solBalance || 0).toFixed(4)} SOL
-                            </span>
-                            <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                                {(account.usdcBalance || 0).toFixed(2)} USDC
-                            </span>
-                        </div>
-                    )}
+                <div className="metric-value">
+                    ${(balanceTotal || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </div>
                 <div className="flex-col" style={{ alignItems: 'flex-end' }}>
-                    <span className="metric-mini-label">Exposure</span>
-                    <span className="metric-mini-value" style={{ color: totalExposure > 40 ? 'var(--warning)' : 'var(--success)' }}>
-                        {(totalExposure || 0).toFixed(0)}%
+                    <span className="text-success" style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                        {(account?.solBalance || 0).toFixed(4)} SOL
                     </span>
-                    {account.address && (
-                        <span className="text-muted" style={{ fontSize: '0.6rem', marginTop: '4px' }}>
-                            {account.address.slice(0,4)}...{account.address.slice(-4)}
-                        </span>
-                    )}
-                </div>
-            </div>
-          </div>
-
-          <div className="glass-panel flex-col gap-2">
-            <div className="flex-between">
-              <span className="metric-mini-label">Gestión de Riesgo</span>
-              <Zap size={18} className="text-accent" />
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginTop: '0.25rem' }}>
-                <div className="flex-col">
-                    <span className="metric-mini-label">Active Risk</span>
-                    <span className="metric-mini-value" style={{ color: activeRisk > 4 ? 'var(--danger)' : 'var(--accent-main)' }}>
-                        {(activeRisk || 0).toFixed(2)}% <small style={{ fontSize: '0.6rem' }}>/ 5%</small>
-                    </span>
-                </div>
-                <div className="flex-col">
-                    <span className="metric-mini-label">Drawdown</span>
-                    <span className="metric-mini-value" style={{ color: drawdownActual > 3 ? 'var(--danger)' : 'var(--text-main)' }}>
-                        -{(drawdownActual || 0).toFixed(2)}%
+                    <span className="text-muted" style={{ fontSize: '0.65rem' }}>
+                        EXPOSICIÓN: {(totalExposure || 0).toFixed(0)}%
                     </span>
                 </div>
             </div>
@@ -211,17 +180,44 @@ function App() {
 
           <div className="glass-panel flex-col gap-2">
             <div className="flex-between">
-              <span className="metric-mini-label">AI Optimization</span>
-              <Cpu className="text-success" size={20} />
+              <span className="text-muted font-bold" style={{ fontSize: '0.65rem', letterSpacing: '1px' }}>CONTROL DE RIESGO</span>
+              <ShieldAlert size={16} className="text-muted" />
             </div>
-            <div className="flex-between mt-1">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div className="flex-col">
-                    <span className="metric-mini-label">Confianza</span>
-                    <span className="text-success" style={{ fontWeight: 800 }}>88.4%</span>
+                    <span className="text-muted" style={{ fontSize: '0.6rem' }}>RIESGO ACTIVO</span>
+                    <span className="metric-value" style={{ fontSize: '1.2rem', color: activeRisk > 4 ? 'var(--accent-danger)' : 'white' }}>
+                        {(activeRisk || 0).toFixed(2)}%
+                    </span>
+                </div>
+                <div className="flex-col">
+                    <span className="text-muted" style={{ fontSize: '0.6rem' }}>MAX DRAWDOWN</span>
+                    <span className="metric-value" style={{ fontSize: '1.2rem' }}>
+                        {(drawdownActual || 0).toFixed(2)}%
+                    </span>
+                </div>
+            </div>
+          </div>
+
+          <div className="glass-panel flex-col gap-2">
+            <div className="flex-between">
+              <span className="text-muted font-bold" style={{ fontSize: '0.65rem', letterSpacing: '1px' }}>ESTADO DEL MERCADO</span>
+              <span className={`macro-badge ${(macroState || 'NEUTRAL') === 'PROTECCIÓN' ? 'macro-protect' : ((macroState || 'NEUTRAL') === 'RISK ON' ? 'macro-on' : 'macro-off')}`}>
+                  {macroState || 'NEUTRAL'}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="flex-col">
+                    <span className="text-muted" style={{ fontSize: '0.6rem' }}>SENTIMIENTO</span>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: sentimentScore > 70 ? 'var(--accent-success)' : (sentimentScore < 30 ? 'var(--accent-danger)' : 'white') }}>
+                        {sentimentScore > 75 ? 'AVARICIA' : (sentimentScore < 25 ? 'MIEDO' : 'NEUTRAL')} ({Math.round(sentimentScore)})
+                    </span>
                 </div>
                 <div className="flex-col" style={{ alignItems: 'flex-end' }}>
-                    <span className="metric-mini-label">Ajustes</span>
-                    <span className="text-accent" style={{ fontVariantNumeric: 'tabular-nums' }}>+12 Hoy</span>
+                    <span className="text-muted" style={{ fontSize: '0.6rem' }}>CORRELACIÓN BTC</span>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                        {(btcCorrelation * 100).toFixed(1)}%
+                    </span>
                 </div>
             </div>
           </div>
@@ -229,36 +225,36 @@ function App() {
 
         <main className="main-grid">
           
-          <div className="flex-col gap-4">
-            <div className="glass-panel flex-col gap-2" style={{ flex: 1 }}>
-              <div className="flex-between mb-4">
-                <h3>Agentes Q-Elite</h3>
-                <Settings size={18} className="text-muted" />
+          <div className="flex-col gap-3">
+            <div className="glass-panel flex-col gap-3" style={{ flex: 1 }}>
+              <div className="flex-between mb-2">
+                <h3 style={{ fontSize: '0.8rem' }}>AGENTES INTELIGENTES</h3>
+                <Settings size={14} className="text-muted" />
               </div>
               
               <div style={{ overflowY: 'auto' }}>
                 {bots && Object.values(bots).map(bot => (
-                  <div key={bot.id} className={`bot-card ${bot.status || 'activo'}`}>
-                    <div className="bot-card-status" style={{ backgroundColor: bot.color }}></div>
+                  <div key={bot.id} className={`bot-card ${bot.status || 'activo'}`} style={{ borderLeft: `2px solid ${bot.color}` }}>
                     <div className="bot-header">
-                      <div className="flex-col">
-                        <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{bot.name}</span>
-                        <div className="health-bar-container">
-                            <div className="health-bar-fill" style={{ width: `${(bot.healthScore || 0) * 10}%`, background: bot.healthScore > 7 ? 'var(--success)' : (bot.healthScore > 4 ? 'var(--warning)' : 'var(--danger)') }}></div>
-                        </div>
-                      </div>
-                      <button className={`btn btn-toggle ${bot.active ? 'on' : 'off'}`} onClick={() => toggleBot(bot.id)}>
-                        {bot.status === 'apagado' ? 'BLOQUEADO' : (bot.active ? 'ON' : 'OFF')}
+                      <span style={{ fontWeight: 700, fontSize: '0.7rem', color: 'white' }}>{bot.name}</span>
+                      <button className={`btn-ghost ${bot.active ? 'on' : 'off'}`} style={{ borderColor: bot.active ? bot.color : 'var(--border-subtle)', color: bot.active ? bot.color : 'var(--text-muted)' }} onClick={() => toggleBot(bot.id)}>
+                        {bot.active ? 'ON' : 'OFF'}
                       </button>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.75rem', fontSize: '0.75rem' }}>
+                    
+                    <div className="flex-col mt-2" style={{ padding: '6px', background: 'rgba(255,255,255,0.03)', borderRadius: '4px' }}>
+                        <span style={{ fontSize: '0.65rem', color: 'var(--accent-main)', fontWeight: 700 }}>STATUS:</span>
+                        <span style={{ fontSize: '0.65rem', color: 'white', marginTop: '1px' }}>{bot.statusDetail || 'Analizando...'}</span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.75rem' }}>
                       <div className="flex-col">
-                          <span className="text-muted">Win Rate:</span>
-                          <span style={{ fontWeight: 600 }}>{((bot.wins / (bot.wins + bot.losses || 1)) * 100).toFixed(0)}%</span>
+                          <span className="text-muted" style={{ fontSize: '0.6rem' }}>Efectividad:</span>
+                          <span style={{ fontSize: '0.7rem', fontWeight: 700 }}>{(((bot?.wins || 0) / ((bot?.wins || 0) + (bot?.losses || 0) || 1)) * 100).toFixed(0)}%</span>
                       </div>
                       <div className="flex-col" style={{ alignItems: 'flex-end' }}>
-                          <span className="text-muted">IA Param:</span>
-                          <span className="text-accent">x{(bot.aiParams?.riskMult || 1.0).toFixed(1)} R</span>
+                          <span className="text-muted" style={{ fontSize: '0.6rem' }}>Riesgo Actual:</span>
+                          <span className="text-accent" style={{ fontSize: '0.7rem', fontWeight: 700 }}>x{(bot?.aiParams?.riskMult || 1.0).toFixed(1)}</span>
                       </div>
                     </div>
                   </div>
@@ -267,93 +263,116 @@ function App() {
             </div>
           </div>
 
-          <div className="flex-col gap-4 chart-container">
-            <div className="glass-panel flex-col" style={{ flex: 2, padding: '0.5rem', minHeight: '400px' }}>
-                <div className="flex-between px-4 py-2">
-                    <h3 style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>MERCADO: SOL/USDC</h3>
-                    <div className="flex-between gap-4">
-                        <span className={`badge ${(macroState || 'NEUTRAL') === 'RISK ON' ? 'badge-active' : 'badge-inactive'}`}>TENDENCIA {macroState || 'NEUTRAL'}</span>
-                        <Wifi size={14} className={wsStatus.crypto ? 'text-success' : 'text-danger'} />
+          <div className="flex-col gap-3 chart-container" style={{ flex: 3 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gridTemplateRows: '2fr 1fr', gap: '0.75rem', flex: 1 }}>
+                
+                {/* Main View */}
+                <div className="glass-panel flex-col" style={{ padding: '0.25rem' }}>
+                    <div className="flex-between px-3 py-2" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <div className="flex-center gap-2">
+                           <BarChart2 size={14} className="text-accent" />
+                           <h4 style={{ fontSize: '0.7rem', fontWeight: 700 }}>MERCADO SOLANA (SOL/USDT)</h4>
+                        </div>
+                        <span className="badge badge-active" style={{ fontSize: '0.6rem' }}>${(prices?.crypto || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div style={{ flex: 1, position: 'relative' }}>
+                        <LiveChart asset="crypto" />
                     </div>
                 </div>
-                <div style={{ flex: 1 }}>
-                    <LiveChart />
+
+                {/* Secondaries */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="glass-panel flex-col" style={{ padding: '0.25rem' }}>
+                        <div className="flex-between px-3 py-1">
+                            <h4 style={{ fontSize: '0.6rem', color: 'var(--text-muted)' }}>FOREX: EUR/USD</h4>
+                            <span className="text-success" style={{ fontSize: '0.6rem', fontWeight: 700 }}>{(prices?.forex || 0).toFixed(4)}</span>
+                        </div>
+                        <div style={{ flex: 1, position: 'relative' }}>
+                            <LiveChart asset="forex" />
+                        </div>
+                    </div>
+
+                    <div className="glass-panel flex-col" style={{ padding: '0.25rem' }}>
+                        <div className="flex-between px-3 py-1">
+                            <h4 style={{ fontSize: '0.6rem', color: 'var(--text-muted)' }}>STOCK: AAPL</h4>
+                            <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#a855f7' }}>${(prices?.stocks || 0).toFixed(2)}</span>
+                        </div>
+                        <div style={{ flex: 1, position: 'relative' }}>
+                            <LiveChart asset="stocks" />
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            <div className="glass-panel flex-col gap-2" style={{ flex: 1 }}>
+            {/* Position Manager */}
+            <div className="glass-panel flex-col gap-2" style={{ height: '240px' }}>
                 <div className="flex-between mb-2">
-                <h3>Gestión de Posiciones</h3>
-                <BarChart2 size={18} className="text-accent" />
+                    <h3 style={{ fontSize: '0.75rem' }}>ORDENES Y POSICIONES</h3>
+                    <div className="flex-center gap-2">
+                        <span className="badge badge-active" style={{ fontSize: '0.55rem' }}>{tradesAbiertos.length} ACTIVAS</span>
+                    </div>
                 </div>
                 
                 <div className="trade-row trade-header">
-                <span>Activo</span>
-                <span>Dirección</span>
-                <span>Agente</span>
-                <span>Riesgo %</span>
-                <span>Modo</span>
-                <span style={{ textAlign: 'right' }}>PnL</span>
+                    <span>Activo</span>
+                    <span>Tipo</span>
+                    <span>Agente</span>
+                    <span>Riesgo</span>
+                    <span>Status</span>
+                    <span style={{ textAlign: 'right' }}>P&L</span>
                 </div>
 
                 <div style={{ overflowY: 'auto', flex: 1 }}>
-                {tradesAbiertos && tradesAbiertos.map(trade => (
-                    <div key={trade.id} className="trade-row" style={{ background: 'rgba(99, 102, 241, 0.05)', borderLeft: '2px solid var(--accent-main)' }}>
-                        <span style={{ fontWeight: 700 }}>{trade.asset}</span>
-                        <span className={trade.type === 'LONG' ? 'text-success' : 'text-danger'}>{trade.type}</span>
-                        <span>{trade.botId}</span>
-                        <span style={{ color: (trade.risk || 0) > 1 ? 'var(--warning)' : 'inherit' }}>{(trade.risk || 0).toFixed(2)}%</span>
-                        <span className="badge badge-active">OPEN</span>
-                        <span style={{ textAlign: 'right' }}>...</span>
-                    </div>
-                ))}
-                {historialTrades && historialTrades.map(trade => (
-                    <div key={trade.id + trade.closeTime} className="trade-row" style={{ opacity: 0.6 }}>
-                        <span>{trade.asset}</span>
-                        <span className={trade.type === 'LONG' ? 'text-success' : 'text-danger'}>{trade.type}</span>
-                        <span>{trade.botId}</span>
-                        <span>{(trade.risk || 0).toFixed(1)}%</span>
-                        <span className={trade.resultType === 'TP' ? 'text-success' : 'text-danger'}>{trade.resultType}</span>
-                        <span style={{ textAlign: 'right' }} className={(trade.pnl || 0) >= 0 ? 'text-success' : 'text-danger'}>${(trade.pnl || 0).toFixed(2)}</span>
-                    </div>
-                ))}
+                    {tradesAbiertos.length === 0 && historialTrades.length === 0 && (
+                        <div className="flex-center flex-col text-muted" style={{ height: '100%', opacity: 0.3 }}>
+                            <Activity size={24} />
+                            <span style={{ fontSize: '0.65rem', marginTop: '6px' }}>Esperando señales...</span>
+                        </div>
+                    )}
+                    {tradesAbiertos && tradesAbiertos.map(trade => (
+                        <div key={trade.id} className="trade-row" style={{ background: 'rgba(59, 130, 246, 0.05)' }}>
+                            <span style={{ fontWeight: 700 }}>{trade.asset}</span>
+                            <span className={trade.type === 'LONG' ? 'text-success' : 'text-danger'}>{trade.type}</span>
+                            <span style={{ fontSize: '0.65rem' }}>{trade.botId}</span>
+                            <span>{(trade.risk || 0).toFixed(2)}%</span>
+                            <span className="text-success" style={{ fontWeight: 700 }}>LIVE</span>
+                            <span style={{ textAlign: 'right' }}>---</span>
+                        </div>
+                    ))}
+                    {historialTrades && historialTrades.slice(0, 10).map(trade => (
+                        <div className="trade-row" key={trade.id} style={{ opacity: 0.7 }}>
+                            <span style={{ fontWeight: 600 }}>{trade.asset}</span>
+                            <span style={{ color: trade.type === 'LONG' ? 'var(--accent-success)' : 'var(--accent-danger)' }}>{trade.type}</span>
+                            <span className="text-muted">{trade.botId}</span>
+                            <span>{trade.risk}%</span>
+                            <span className="text-muted">CERRADA</span>
+                            <span style={{ textAlign: 'right', color: (trade.pnl || 0) >= 0 ? 'var(--accent-success)' : 'var(--accent-danger)', fontWeight: 700 }}>
+                                ${(trade.pnl || 0) >= 0 ? '+' : ''}{(trade.pnl || 0).toFixed(2)}
+                            </span>
+                        </div>
+                    ))}
                 </div>
             </div>
           </div>
 
           <div className="glass-panel flex-col gap-2">
-            <div className="flex-between mb-4">
-              <h3>Log de IA Decisiva</h3>
-              <div className="badge badge-active">ACTIVA</div>
+            <div className="flex-between mb-2">
+              <h3 style={{ fontSize: '0.75rem' }}>ANÁLISIS COGNITIVO</h3>
+              <div className="badge badge-active">AUTO_PILOT</div>
             </div>
             
-            <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+            <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               {historialIA && historialIA.map((log, idx) => (
                 <div key={idx} style={{ 
-                  padding: '0.8rem', 
-                  background: (log.msg || '').includes('ALERTA') ? 'rgba(244, 63, 94, 0.1)' : 'rgba(255,255,255,0.02)', 
-                  borderLeft: `2px solid ${(log.msg || '').includes('IA:') ? 'var(--success)' : ((log.msg || '').includes('ALERTA') ? 'var(--danger)' : 'var(--accent-main)')}`,
-                  fontSize: '0.75rem'
+                  padding: '0.6rem', 
+                  background: 'rgba(255,255,255,0.02)', 
+                  borderLeft: `2px solid ${(log.msg || '').includes('IA:') ? 'var(--accent-success)' : 'var(--accent-main)'}`,
+                  fontSize: '0.65rem'
                 }}>
-                  <div className="text-muted" style={{ fontSize: '0.6rem', marginBottom: '4px' }}>{new Date(log.time).toLocaleTimeString()}</div>
+                  <div className="text-muted" style={{ fontSize: '0.55rem', marginBottom: '2px' }}>{new Date(log.time).toLocaleTimeString()}</div>
                   {log.msg}
                 </div>
               ))}
-            </div>
-            
-            <div className="mt-4 pt-4" style={{ borderTop: '1px solid rgba(255,255,255,0.05)', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
-                <div className="flex-col">
-                    <span className="metric-mini-label">SOL</span>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>${(prices?.crypto || 0).toLocaleString()}</span>
-                </div>
-                <div className="flex-col">
-                    <span className="metric-mini-label">EUR/USD</span>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{(prices?.forex || 0).toFixed(4)}</span>
-                </div>
-                <div className="flex-col" style={{ alignItems: 'flex-end' }}>
-                    <span className="metric-mini-label">AAPL</span>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>${(prices?.stocks || 0).toFixed(2)}</span>
-                </div>
             </div>
           </div>
 

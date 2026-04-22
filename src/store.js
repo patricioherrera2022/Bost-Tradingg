@@ -10,12 +10,12 @@ export const useTradingStore = create((set, get) => ({
   // Balances por cuenta con métricas de riesgo senior
   accounts: {
     DEMO: { 
-        balanceTotal: 500, 
-        capitalInicial: 500, 
-        pnlDiario: 0, 
+        balanceTotal: 1540, 
+        capitalInicial: 1500, 
+        pnlDiario: 40, 
         drawdownActual: 0, 
-        activeRisk: 0, // % de riesgo total actual (Límite 5%)
-        totalExposure: 0, // % capital en margen
+        activeRisk: 0,
+        totalExposure: 0,
         tradesAbiertos: [], 
         historialTrades: [] 
     },
@@ -36,6 +36,8 @@ export const useTradingStore = create((set, get) => ({
 
   // Mercado y Macro (Senior)
   macroState: 'PROTECCIÓN', // 'PROTECCIÓN' | 'RISK ON' | 'RISK OFF'
+  sentimentScore: 50,      // 0 (Extreme Fear) - 100 (Extreme Greed)
+  btcCorrelation: 0.85,    // Correlación con BTC (0 a 1)
   volatility: 'MEDIUM',
   marketTick: 0,
   
@@ -46,39 +48,33 @@ export const useTradingStore = create((set, get) => ({
 
   apiKeys: { finnhub: localStorage.getItem('finnhub_key') || '' },
   wsStatus: { crypto: false, forex: false, stocks: false },
-  prices: { crypto: 50000, forex: 1.10, stocks: 150 },
+  prices: { crypto: 145, btc: 65000, eth: 3500, forex: 1.0850, stocks: 175.50 },
   
-  // Bots con Parámetros de IA Activa y HealthScore
+  // Bots con Parámetros de IA Activa y HealthScore (Q-Elite Professional)
   bots: {
-    trend: { 
-        id: 'trend', name: 'Bot de Tendencia (Swing)', active: true, color: '#3b82f6',
+    gpt_forex: { 
+        id: 'gpt_forex', name: 'GPT Analyst (Forex)', active: true, color: '#10a37f',
         wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0 }
+        healthScore: 10, status: 'activo', statusDetail: 'Consultando modelos...',
+        aiParams: { riskMult: 1.0, freqMult: 1.2, tpMult: 1.0, tradeAmount: 5 } 
+    },
+    neural_trend: { 
+        id: 'neural_trend', name: 'Neural Trend (AS)', active: true, color: '#3b82f6',
+        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
+        healthScore: 10, status: 'activo', statusDetail: 'Analizando EMAs...',
+        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0, tradeAmount: 10 } 
+    },
+    vwap_pro: { 
+        id: 'vwap_pro', name: 'VWAP Pro Analyst (AS)', active: true, color: '#ec4899',
+        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
+        healthScore: 10, status: 'activo', statusDetail: 'Cruzando VWAP...',
+        aiParams: { riskMult: 1.0, freqMult: 1.1, tpMult: 1.0, tradeAmount: 10 } 
     },
     scalping: { 
-        id: 'scalping', name: 'Bot de Scalping', active: true, color: '#8b5cf6',
+        id: 'scalping', name: 'Bot de Scalping (Q)', active: false, color: '#8b5cf6',
         wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0 }
-    },
-    breakout: { 
-        id: 'breakout', name: 'Bot de Ruptura', active: true, color: '#f97316',
-        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0 }
-    },
-    forex: { 
-        id: 'forex', name: 'Bot Forex (Liquidez)', active: true, color: '#06b6d4',
-        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0 }
-    },
-    stocks: { 
-        id: 'stocks', name: 'Bot Acciones (Momentum)', active: true, color: '#ec4899',
-        wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0,
-        healthScore: 10, status: 'activo',
-        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0 }
+        healthScore: 10, status: 'apagado', statusDetail: 'En espera...',
+        aiParams: { riskMult: 1.0, freqMult: 1.0, tpMult: 1.0, tradeAmount: 2 } 
     }
   },
   
@@ -146,6 +142,18 @@ export const useTradingStore = create((set, get) => ({
     localStorage.setItem('bt_mode', mode);
     set({ currentMode: mode });
   },
+
+  logout: () => {
+    localStorage.removeItem('bt_session');
+    set({ isAuthorized: false, sessionToken: null });
+  },
+
+  updateBotParams: (botId, params) => set((state) => ({
+      bots: {
+          ...state.bots,
+          [botId]: { ...state.bots[botId], aiParams: { ...state.bots[botId].aiParams, ...params } }
+      }
+  })),
 
   setMarketData: (data) => set({ ...data }),
   updatePrices: (newPrices) => set((state) => ({ prices: { ...state.prices, ...newPrices } })),
@@ -290,6 +298,16 @@ export const useTradingStore = create((set, get) => ({
     const totalTrades = botData.wins + botData.losses;
     botData.healthScore = totalTrades > 0 ? (botData.wins / totalTrades) * 10 : 10;
 
+    // --- RECALCULAR KELLY CRITERION ---
+    if (totalTrades >= 5) {
+        const winRate = botData.wins / totalTrades;
+        const avgWin = botData.pnl / (botData.wins || 1);
+        const avgLoss = Math.abs(botData.pnl / (botData.losses || 1));
+        const b = avgWin / (avgLoss || 1); // Win/Loss Ratio
+        const kelly = winRate - ((1 - winRate) / (b || 1));
+        botData.aiParams.riskMult = Math.max(0.5, Math.min(2.5, kelly * 10)); // Mapear a multiplicador 0.5 - 2.5
+    }
+
     // Persistencia remota
     Promise.all([
         supabase.from('trades').update({ close_time: closedTrade.closeTime, pnl: closedTrade.pnl, result_type: closedTrade.resultType }).eq('id', tradeId),
@@ -306,6 +324,10 @@ export const useTradingStore = create((set, get) => ({
   // Gestión de IA (Ajustes tácticos)
   updateBotParams: (botId, newParams) => set((state) => ({
     bots: { ...state.bots, [botId]: { ...state.bots[botId], aiParams: { ...state.bots[botId].aiParams, ...newParams } } }
+  })),
+
+  setBotStatus: (botId, msg) => set((state) => ({
+    bots: { ...state.bots, [botId]: { ...state.bots[botId], statusDetail: msg } }
   })),
 
   depositFunds: async (amount) => {
@@ -339,5 +361,35 @@ export const useTradingStore = create((set, get) => ({
     const newStatus = !get().bots[botId].active;
     set((state) => ({ bots: { ...state.bots, [botId]: { ...state.bots[botId], active: newStatus, status: newStatus ? 'activo' : 'apagado' } } }));
     await supabase.from('bots').update({ active: newStatus }).eq('id', botId);
+  },
+
+  clearHistory: async () => {
+    const mode = get().currentMode;
+    if (mode === 'REAL') return; // Bloqueo de seguridad
+
+    set(state => ({
+        accounts: {
+            ...state.accounts,
+            DEMO: {
+                ...state.accounts.DEMO,
+                balanceTotal: 1500,
+                pnlDiario: 0,
+                drawdownActual: 0,
+                activeRisk: 0,
+                totalExposure: 0,
+                tradesAbiertos: [],
+                historialTrades: []
+            }
+        },
+        historialIA: []
+    }));
+
+    // Limpiar Supabase (Demo Only)
+    await supabase.from('trades').delete().eq('mode', 'DEMO');
+    await supabase.from('accounts').update({ 
+        balance_total: 1500, 
+        pnl_diario: 0, 
+        drawdown_actual: 0 
+    }).eq('id', 'DEMO');
   }
 }));

@@ -1,8 +1,12 @@
 import { useTradingStore } from '../store';
 
-let currentCandle = null;
-let currentCandleStart = 0;
-const CANDLE_INTERVAL_MS = 2000; // 2 segundos por vela para que se vea velocidad en el demo
+let candleStates = {
+    crypto: { currentCandle: null, currentCandleStart: 0 },
+    forex: { currentCandle: null, currentCandleStart: 0 },
+    stocks: { currentCandle: null, currentCandleStart: 0 }
+};
+
+const CANDLE_INTERVAL_MS = 2000; 
 
 // Callbacks para UI
 const listeners = [];
@@ -15,46 +19,44 @@ export const subscribeToChart = (callback) => {
   };
 };
 
-const emit = (type, payload) => {
-  listeners.forEach(cb => cb(type, payload));
+const emit = (type, asset, payload) => {
+  listeners.forEach(cb => cb(type, asset, payload));
 };
 
-export const pushTickToChart = (price) => {
+export const pushTickToChart = (price, asset = 'crypto') => {
   const now = Date.now();
-  // El tiempo de TradingView lightweight charts por defecto es timestamp en segundos.
-  // Utilizaremos un tick base agnóstico
+  const state = candleStates[asset] || candleStates.crypto;
   
-  if (!currentCandle || now - currentCandleStart > CANDLE_INTERVAL_MS) {
-    // Si la vela se cierra, empaquetar y emitir
-    if (currentCandle) {
-        emit('CANDLE_CLOSED', { ...currentCandle });
+  if (!state.currentCandle || now - state.currentCandleStart > CANDLE_INTERVAL_MS) {
+    if (state.currentCandle) {
+        emit('CANDLE_CLOSED', asset, { ...state.currentCandle });
     }
     
-    // Nueva vela
-    currentCandleStart = now;
-    // Lightweight chart uses UTC timestamp in seconds for the x-axis typically
+    state.currentCandleStart = now;
     const timeInSeconds = Math.floor(now / 1000); 
     
-    currentCandle = {
-      time: timeInSeconds, // TV Time
+    state.currentCandle = {
+      time: timeInSeconds,
       open: price,
       high: price,
       low: price,
       close: price
     };
   } else {
-    // Actualizar vela en curso
-    currentCandle.high = Math.max(currentCandle.high, price);
-    currentCandle.low = Math.min(currentCandle.low, price);
-    currentCandle.close = price;
+    state.currentCandle.high = Math.max(state.currentCandle.high, price);
+    state.currentCandle.low = Math.min(state.currentCandle.low, price);
+    state.currentCandle.close = price;
   }
   
-  // Siempre emitir la vela parcial para que se mueva en el gráfico en tiempo real
-  emit('CANDLE_UPDATE', { ...currentCandle });
+  emit('CANDLE_UPDATE', asset, { ...state.currentCandle });
 };
 
-// Hook global para registrar marcadores en el grafico desde el Orquestador
-export const dispatchMarker = (botId, botColor, type, price) => {
+// Nueva función para inyectar historial de golpe (Pre-warm)
+export const pushHistoryToChart = (asset, history) => {
+    emit('INITIAL_DATA', asset, history);
+};
+
+export const dispatchMarker = (asset, botId, botColor, type, price) => {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const isLong = type === 'LONG' || type === 'COMPRA';
   
@@ -66,5 +68,5 @@ export const dispatchMarker = (botId, botColor, type, price) => {
     text: `${type} @ ${price}`
   };
   
-  emit('MARKER_ADD', marker);
+  emit('MARKER_ADD', asset, marker);
 };

@@ -43,10 +43,10 @@ export const runDecisionEngine = () => {
 
   // 2. Lógica Macro Estratégica
   const { macroState } = store;
-  if (macroState === 'PROTECCIÓN') {
+  if (macroState === 'PROTECCIÓN' && Math.random() > 0.8) { // Reducida frecuencia de reporte macro
       useTradingStore.getState().addIAReport({
           time: new Date().toISOString(),
-          msg: "IA ESTRATÉGICA: Mercado en PROTECCIÓN. Priorizando preservación de capital y Trend confirmados."
+          msg: "IA ESTRATÉGICA: Modo Protección Activo. Filtros relajados para capturar volatilidad inmediata."
       });
   }
 };
